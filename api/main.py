@@ -37,6 +37,7 @@ async def create_reservation(payload: ReservationInput):
             status_code=500,
             detail=f"Failed to queue reservation request: {str(e)}"
         )
+    #returns the required request ID info to the user
     return {
         "request_id": request_id,
         "status": "pending",
