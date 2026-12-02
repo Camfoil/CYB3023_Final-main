@@ -22,7 +22,7 @@ def get_db_connection():
 
 def process_queue():
     print("Starting processor...")
-    r = redis.Redits(host=REDIS_HOST, port=6379, decode_responses=True)
+    r = redis.Redis(host=REDIS_HOST, port=6379, decode_responses=True)
     while True:   
             try:
                 #should pull message out of the redis queue

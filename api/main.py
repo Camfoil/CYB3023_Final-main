@@ -7,9 +7,9 @@ import redis
 
 app = FastAPI(title="Campus Fan Fest API", version="1.0.0")
 
-redis_client = redis.Redis(host="redis", port=6379, decode_response=True)
+redis_client = redis.Redis(host="redis", port=6379, decode_responses=True)
 
-#class for reservation ids
+#class for reservation ids. Haven't worked too much with classes, so this may be rough
 class ReservationInput(BaseModel):
     event_id: str
     attendee_id: str
