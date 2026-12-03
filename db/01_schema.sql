@@ -1,6 +1,6 @@
 -- schema for fan fest
 
--- decided to use varchar for id instead of int, makes it more "memorable" to a degree for me
+-- decided to use varchar for id instead of int, makes it more clear than just "event=1"
 
 CREATE TABLE events (
     event_id VARCHAR(50) PRIMARY KEY NOT NULL,
