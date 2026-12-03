@@ -16,7 +16,7 @@ CREATE TABLE attendees (
 );
 
 CREATE TABLE reservations (
-    reservation_id VARCHAR(50) PRIMARY KEY NOT NULL,
+    reservation_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY NOT NULL, --made auto incrementing so I don't have to manually add reservation ID
     event_id VARCHAR(50) REFERENCES events(event_id),
     attendee_id VARCHAR(50) REFERENCES attendees(attendee_id),
     reservation_status VARCHAR(20) NOT NULL,

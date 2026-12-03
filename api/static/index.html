@@ -1,0 +1,125 @@
+
+<!--Most of the html code is cannibalized from online sources as I am not too knowledgeable on HTML functionality-->
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Campus Fan Fest Reservations</title>
+    <style>
+        body { font-family: Arial, sans-serif; max-width: 800px; margin: 40px auto; padding: 0 20px; color: #333; }
+        .event-card { border: 1px solid #ddd; padding: 15px; margin-bottom: 15px; border-radius: 5px; background: #f9f9f9; }
+        .sold-out { color: red; font-weight: bold; }
+        .available { color: green; font-weight: bold; }
+        button { background: #007bff; color: white; border: none; padding: 8px 15px; border-radius: 4px; cursor: pointer; }
+        button:hover { background: #0056b3; }
+        button:disabled { background: #ccc; cursor: not-allowed; }
+        input { padding: 8px; margin-right: 10px; width: 180px; }
+        #status { margin-top: 20px; font-weight: bold; }
+    </style>
+</head>
+<body>
+    <h1>Campus Fan Fest Event Reservations</h1>
+    <div id="events-container">Loading events...</div>
+
+    <div id="status"></div>
+
+    <script>
+        let isInitialLoad = true;
+
+        async function fetchEvents() {
+            try {
+                const response = await fetch('/events/status');
+                const events = await response.json();
+                const container = document.getElementById('events-container');
+
+                // Only do full rebuild once. Saves a headache or two
+                if (isInitialLoad) {
+                    container.innerHTML = '';
+                    events.forEach(event => {
+                        const isFull = event.confirmed_count >= event.capacity;
+                        const card = document.createElement('div');
+                        card.className = 'event-card';
+                        card.id = `card-${event.event_id}`;
+                        card.innerHTML = `
+                            <h3>${event.event_id}</h3>
+                            <p><strong>Capacity:</strong> ${event.capacity}</p>
+                            <p><strong>Confirmed Bookings:</strong> <span id="count-${event.event_id}">${event.confirmed_count}</span> / ${event.capacity}</p>
+                            <p><strong>Status:</strong> <span id="status-text-${event.event_id}" class="${isFull ? 'sold-out' : 'available'}">${isFull ? 'SOLD OUT' : `${event.available_seats} seats available`}</span></p>
+                            <input type="text" id="attendee-${event.event_id}" placeholder="Attendee ID (e.g. attendee_001)" ${isFull ? 'disabled' : ''}>
+                            <button id="btn-${event.event_id}" onclick="bookEvent('${event.event_id}')" ${isFull ? 'disabled' : ''}>Reserve Seat</button>
+                        `;
+                        container.appendChild(card);
+                    });
+                    isInitialLoad = false;
+                } else {
+                    // should help fetch everything in the background. My testing resulted in consistent clearing of whatever was typed in the attendee_id box
+                    events.forEach(event => {
+                        const isFull = event.confirmed_count >= event.capacity;
+                        const countSpan = document.getElementById(`count-${event.event_id}`);
+                        const statusSpan = document.getElementById(`status-text-${event.event_id}`);
+                        const inputField = document.getElementById(`attendee-${event.event_id}`);
+                        const btn = document.getElementById(`btn-${event.event_id}`);
+
+                        if (countSpan) countSpan.innerText = event.confirmed_count;
+                        if (statusSpan) {
+                            statusSpan.className = isFull ? 'sold-out' : 'available';
+                            statusSpan.innerText = isFull ? 'SOLD OUT' : `${event.available_seats} seats available`;
+                        }
+                        if (isFull) {
+                            if (inputField) inputField.disabled = true;
+                            if (btn) btn.disabled = true;
+                        }
+                    });
+                }
+            } catch (err) {
+                if (isInitialLoad) {
+                    document.getElementById('events-container').innerText = 'Failed to load events status.';
+                }
+            }
+        }
+
+        async function bookEvent(eventId) {
+            const attendeeInput = document.getElementById(`attendee-${eventId}`);
+            const attendeeId = attendeeInput.value.trim();
+            const statusDiv = document.getElementById('status');
+
+            if (!attendeeId) {
+                statusDiv.style.color = 'red';
+                statusDiv.innerText = 'Please enter an Attendee ID first!';
+                return;
+            }
+
+            try {
+                const response = await fetch('/reservations', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ event_id: eventId, attendee_id: attendeeId })
+                });
+                const data = await response.json();
+                
+                if (response.ok) {
+                    statusDiv.style.color = 'green';
+                    statusDiv.innerText = `Success! Request queued for ${attendeeId}.`;
+                    attendeeInput.value = '';
+                    
+                    
+                    isInitialLoad = true; //Should force a background fetch of events
+                    fetchEvents();
+                } else {
+                    statusDiv.style.color = 'red';
+                    statusDiv.innerText = `Error: ${data.detail || JSON.stringify(data)}`;
+                }
+            } catch (err) {
+                statusDiv.style.color = 'red';
+                statusDiv.innerText = `Network error: ${err.message}`;
+            }
+        }
+
+        // Initial fetch and poll every 5 seconds for live updates safely
+        fetchEvents();
+        setInterval(fetchEvents, 5000);
+    </script>
+</body>
+</html>

@@ -34,6 +34,7 @@ services:
     build: ./processor
     container_name: fanfest_processor
     environment:
+      - PYTHONUNBUFFERED=1
       - REDIS_HOST=redis
       - POSTGRES_HOST=postgres
       - POSTGRES_DB=fanfest

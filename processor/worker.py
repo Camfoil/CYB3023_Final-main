@@ -26,13 +26,20 @@ def process_queue():
     while True:   
             try:
                 #should pull message out of the redis queue
-                queue_name = r.brpop("reservation_queue")
-                raw_message = r.brpop("reservation_queue")
-                #I think I could've also done: queue_name, raw_message = r.brpop("reservation_queue") to make it simpler
+                result = r.brpop("reservation_queue")
 
-                request_id = message["request_id"]
-                event_id = message["event_id"]
-                attendee_id = message["attendee_id"]
+                queue_name, raw_message = result
+                
+                
+                try:
+                     message = json.loads(raw_message)
+                except json.JSONDecodeError as json_err:
+                     print(f"Error encountered loading message: {json_err}")
+                     continue
+               
+                request_id = message.get("request_id")
+                event_id = message.get("event_id")
+                attendee_id = message.get("attendee_id")
 
                 print(f"Processing request for {request_id} for event {event_id} for attendee {attendee_id}")
                 conn = get_db_connection()
@@ -41,7 +48,7 @@ def process_queue():
                 try:
                     #Checks the capacity of the event 
                     cur.execute(
-                         "SELECT capcity, (SELECT COUNT(*) FROM reservations WHERE event_id = %s AND status = 'confirmed') FROM events WHERE event_id = %s FOR UPDATE",
+                         "SELECT capacity, (SELECT COUNT(*) FROM reservations WHERE event_id = %s AND reservation_status = 'confirmed') FROM events WHERE event_id = %s FOR UPDATE",
                          (event_id, event_id)
                     )
                     event_data=cur.fetchone()
@@ -50,17 +57,16 @@ def process_queue():
                          print(f"rejected {request_id} for event {event_id} as event does not exist")
                          conn.rollback #included this because database will break and become out of date again
                          continue
-                    capacity = event_data
-                    current_count = event_data
+                    capacity,current_count = event_data
 
                     #pulls status of events to make sure the attendee is not already attending event
                     cur.execute(
-                         "SELECT status FROM reservations WHERE event_id = %s AND attendee_id = %s",
+                         "SELECT reservation_status FROM reservations WHERE event_id = %s AND attendee_id = %s",
                          (event_id, attendee_id)
                     )
                     existing = cur.fetchone()
 
-                    if existing and existing[0] == 'cofirmed':
+                    if existing and existing[0] == 'confirmed':
                          print(f"Duplicate request {request_id}: Attendee {attendee_id} already booked {event_id}.")
                          conn.rollback()
                          continue
@@ -72,7 +78,7 @@ def process_queue():
                          continue
 
                     cur.execute(
-                         "INSERT INTO reservations (event_id, attendee_id, status) VALUES(%s, %s, 'confirmed')",
+                         "INSERT INTO reservations (event_id, attendee_id, reservation_status) VALUES(%s, %s, 'confirmed')",
                          (event_id, attendee_id)
                     )
                     conn.commit()
@@ -80,7 +86,7 @@ def process_queue():
 
                 except Exception as db_err:
                      #In case of error in database process, rollback the data, otherwise similar issue will occur when not rollingback rejected request
-                     conn.rollback
+                     conn.rollback()
                      print(f"Database error when processing request: {request_id}: {db_err}")
                 finally:
                      cur.close()
