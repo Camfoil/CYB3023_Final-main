@@ -8,3 +8,8 @@
  
 ## Concurrency and Duplication Testing
 -  To test concurrency and duplicate record entry, navigate to the CYB3023_Final-main parent directory and run `python3 test_concurrency.py`
+
+## Reservation Insertion and Cancellation Web Page
+-  To insert a reservation or test making a cancellation, FastAPI provides a webpage to perform these actions
+-  Make sure the docker containers are up and running using `docker compose ps`
+-  When they are all properly started and up, navigate to `http://localhost:8000/static/index.html` in your web browser
