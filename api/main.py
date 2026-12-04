@@ -35,6 +35,40 @@ class ReservationInput(BaseModel):
     event_id: str
     attendee_id: str
 
+class CancellationInput(BaseModel):
+    reservation_id: str
+    attendee_id: str
+
+class VenueChangeInput(BaseModel):
+    new_venue: str
+
+
+@app.post("/cancellations", status_code=202)
+async def request_cancellation(payload: CancellationInput):
+    request_id = str(uuid.uuid4())
+    client_timestamp = datetime.now(timezone.utc).isoformat()
+
+    message = {
+        "request_id": request_id,
+        "reservation_id": payload.reservation_id,
+        "attendee_id": payload.attendee_id,
+        "client_timestamp": client_timestamp
+
+    }
+
+    try:
+        redis_client.lpush("cancellation_queue", json.dumps(message))
+    except Exception as e:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to queue cancelalation request: {str(e)}"
+        )
+    return {
+        "request_id": request_id,
+        "status": "pending cancellation",
+        "message": "Cancellation request accepted and queued for processing"
+    }
+
 def get_db_connection():
     return psycopg2.connect(
         host=POSTGRES_HOST,
@@ -42,6 +76,103 @@ def get_db_connection():
         password=POSTGRES_PASSWORD,
         database=POSTGRES_DB
     )
+
+
+@app.put("/events/{event_id}/venue", status_code=202)
+async def update_event_venue(event_id: str, payload: VenueChangeInput):
+    conn = get_db_connection()
+    cur = conn.cursor()
+
+    try:
+        cur.execute("BEGIN;")
+
+        #Pulls current venue fr a specified event
+        cur.execute("SELECT venue FROM events WHERE event_id = %s FOR UPDATE;", (event_id,))
+        event_row = cur.fetchone()
+        if not event_row:
+            raise HTTPException(status_code=404, detail="Event not Found")
+
+        previous_venue = event_row[0]
+        new_venue = payload.new_venue
+
+        #Should pull the venue version number.
+        cur.execute("SELECT COALESCE(MAX(version), 0) + 1 FROM venue_changes WHERE event_id = %s;", (event_id,))
+
+        version = cur.fetchone() 
+        change_id = f"{event_id}-v{version}-{str(uuid.uuid4())[:8]}"
+
+        cur.execute("""
+            INSERT INTO venue_changes (change_id, event_id, previous_venue, new_venue, version)
+            VALUES (%s, %s, %s, %s, %s);
+
+        """, (change_id, event_id, previous_venue, new_venue, version))
+       
+        #Updates the venue
+        cur.execute("UPDATE events SET venue = %s WHERE event_id = %s;", (new_venue, event_id))
+
+        #Identifies only the confirmed attendees
+
+        cur.execute("""
+            SELECT attendee_id FROM reservations
+            WHERE event_id = %s AND reservation_status = 'confirmed';
+        """, (event_id,))
+        confirmed_attendees = cur.fetchall()
+
+        for attendee in confirmed_attendees:
+            attendee_id = attendee[0]
+
+            task = {
+                "change_id": change_id,
+                "event_id": event_id,
+                "attendee_id": attendee_id,
+                "new_venue": new_venue,
+                "version": version
+            }
+            redis_client.lpush("notification_queue", json.dumps(task))
+
+        conn.commit()
+        return {
+            "change_id": change_id,
+            "event_id": event_id,
+            "new_venue": new_venue,
+            "version": version,
+            "recipients_queued": len(confirmed_attendees)
+        }
+    except Exception as e:
+        conn.rollback()
+        raise HTTPException(status_code=500, detail=str(e))
+
+    finally:
+        cur.close()
+        conn.close()
+
+
+
+
+
+@app.get("/reservations/active")
+def get_active_reservations():
+    conn = get_db_connection()
+    cur = conn.cursor()
+    cur.execute("""
+        SELECT reservation_id, event_id, attendee_id, reservation_status
+        FROM reservations
+        WHERE reservation_status = 'confirmed';
+    """)
+    rows = cur.fetchall()
+    cur.close()
+    conn.close()
+
+    return [
+        {
+            "reservation_id": row[0],
+            "event_id": row[1],
+            "attendee_id": row[2],
+            "status": row[3]
+
+        }
+        for row in rows
+    ]
 
 @app.get("/events")
 def get_events():

@@ -1,4 +1,3 @@
-
 <!--Most of the html code is cannibalized from online sources as I am not too knowledgeable on HTML functionality-->
 
 <!DOCTYPE html>
@@ -10,13 +9,14 @@
     <style>
         body { font-family: Arial, sans-serif; max-width: 800px; margin: 40px auto; padding: 0 20px; color: #333; }
         .event-card { border: 1px solid #ddd; padding: 15px; margin-bottom: 15px; border-radius: 5px; background: #f9f9f9; }
+        .reservation-item { border: 1px solid #eee; padding: 10px; margin-bottom: 8px; background: #fff; border-radius: 4px; }
         .sold-out { color: red; font-weight: bold; }
         .available { color: green; font-weight: bold; }
         button { background: #007bff; color: white; border: none; padding: 8px 15px; border-radius: 4px; cursor: pointer; }
         button:hover { background: #0056b3; }
         button:disabled { background: #ccc; cursor: not-allowed; }
         input { padding: 8px; margin-right: 10px; width: 180px; }
-        #status { margin-top: 20px; font-weight: bold; }
+        #status, #cancel-status { margin-top: 20px; font-weight: bold; }
     </style>
 </head>
 <body>
@@ -104,9 +104,9 @@
                     statusDiv.innerText = `Success! Request queued for ${attendeeId}.`;
                     attendeeInput.value = '';
                     
-                    
                     isInitialLoad = true; //Should force a background fetch of events
                     fetchEvents();
+                    setTimeout(fetchUserReservations, 1500);
                 } else {
                     statusDiv.style.color = 'red';
                     statusDiv.innerText = `Error: ${data.detail || JSON.stringify(data)}`;
@@ -119,7 +119,78 @@
 
         // Initial fetch and poll every 5 seconds for live updates safely
         fetchEvents();
-        setInterval(fetchEvents, 5000);
+    </script>
+
+    <hr style="margin: 30px 0;">
+
+    <h3>My Confirmed Reservations</h3>
+    <div id="reservations-container">Loading reservations...</div>
+    <div id="cancel-status"></div>
+
+    <script>
+        async function fetchUserReservations() {
+            try {
+                // Fetch confirmed bookings for display
+                const response = await fetch('/reservations/active');
+                const reservations = await response.json();
+                const container = document.getElementById('reservations-container');
+                container.innerHTML = '';
+
+                if (reservations.length === 0) {
+                    container.innerHTML = '<p style="color: #666;">No confirmed reservations found.</p>';
+                    return;
+                }
+
+                reservations.forEach(res => {
+                    const item = document.createElement('div');
+                    item.className = 'reservation-item';
+                    item.innerHTML = `
+                        <p>Event: <strong>${res.event_id}</strong> | Attendee: <strong>${res.attendee_id}</strong> | ID: <small>${res.reservation_id}</small></p>
+                        <button onclick="cancelReservation('${res.reservation_id}', '${res.attendee_id}')">Cancel Reservation</button>
+                    `;
+                    container.appendChild(item);
+                });
+            } catch (err) {
+                document.getElementById('reservations-container').innerText = 'Failed to load active reservations.';
+            }
+        }
+
+        async function cancelReservation(reservationId, attendeeId) {
+            const statusDiv = document.getElementById('cancel-status');
+            statusDiv.innerText = "Submitting cancellation request...";
+
+            try {
+                const response = await fetch('/cancellations', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ reservation_id: reservationId, attendee_id: attendeeId })
+                });
+                const data = await response.json();
+
+                if (response.ok) {
+                    statusDiv.style.color = 'orange';
+                    statusDiv.innerText = `Cancellation requested (Pending processing...). Request ID: ${data.request_id}`;
+                    setTimeout(() => {
+                        fetchUserReservations();
+                        isInitialLoad = true;
+                        fetchEvents();
+                    }, 2000);
+                } else {
+                    statusDiv.style.color = 'red';
+                    statusDiv.innerText = `Error: ${data.detail}`;
+                }
+            } catch (err) {
+                statusDiv.style.color = 'red';
+                statusDiv.innerText = `Network error: ${err.message}`;
+            }
+        }
+
+        // Initial fetch and polling for both systems
+        fetchUserReservations();
+        setInterval(() => {
+            fetchEvents();
+            fetchUserReservations();
+        }, 5000);
     </script>
 </body>
 </html>

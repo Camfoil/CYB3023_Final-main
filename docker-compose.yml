@@ -11,7 +11,7 @@ services:
     ports:
       - "5432:5432"
     volumes:
-      - pgdata:/var/lib/postgres/data
+      - pgdata:/var/lib/postgresql/data
       - ./db:/docker-entrypoint-initdb.d
 
   redis:
@@ -43,6 +43,19 @@ services:
     depends_on:
       - postgres
       - redis
+
+  notification_process:
+    build: ./notification_process
+    environment:
+      - PYTHONUNBUFFERED=1
+      - REDIS_HOST=redis
+      - POSTGRES_HOST=postgres
+      - POSTGRES_DB=fanfest
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=postgres
+    depends_on:
+      - redis
+      - postgres
 
 volumes:
   pgdata:

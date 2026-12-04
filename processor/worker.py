@@ -3,6 +3,7 @@ import os
 import time
 import psycopg2
 import redis
+import threading
 
 REDIS_HOST = os.getenv("REDIS_HOST", "redis")
 POSTGRES_HOST = os.getenv("POSTGRES_HOST", "postgres")
@@ -10,7 +11,7 @@ POSTGRES_DB = os.getenv("POSTGRES_DB", "fanfest")
 POSTGRES_USER = os.getenv("POSTGRES_USER", "postgres")
 POSTGRES_PASSWORD = os.getenv("POSTGRES_PASSWORD", "postgres")
 
-
+r = redis.Redis(host=REDIS_HOST, port=6379, decode_responses=True)
 #this creates connection to postgres database
 def get_db_connection():
     return psycopg2.connect(
@@ -21,8 +22,7 @@ def get_db_connection():
     )
 
 def process_queue():
-    print("Starting processor...")
-    r = redis.Redis(host=REDIS_HOST, port=6379, decode_responses=True)
+    print("Starting processor...", flush=True)
     while True:   
             try:
                 #should pull message out of the redis queue
@@ -96,7 +96,73 @@ def process_queue():
                  time.sleep(2)
                     
 
-#should apparently help when creating the containers in the compose file, creates a brief pause
+def process_cancellations():
+     print("Starting cancellation process...", flush=True)
+     while True:
+          #if it's not a cancellation request, it should keep going. Prevents the stream from just blocking everything
+          item = r.brpop("cancellation_queue")
+          if not item:
+               continue
+          
+          message_data = json.loads(item[1])
+          reservation_id = message_data["reservation_id"]
+          attendee_id = message_data["attendee_id"]
+
+          conn = get_db_connection()
+          cur = conn.cursor()
+
+          try:
+               #Need to use a different type of transaction control here
+               cur.execute("BEGIN;")
+
+               cur.execute("""
+                    SELECT event_id, reservation_status
+                    FROM reservations
+                    WHERE reservation_id = %s AND attendee_id = %s
+                    FOR UPDATE;
+               """, (reservation_id, attendee_id))
+               row = cur.fetchone()
+
+               if not row:
+                    #Should be sufficient for T13 in addon one for unkown reservation
+                    print(f"Cancellation failed: Reservation {reservation_id} not found")
+                    cur.execute("COMMIT;")
+                    continue
+
+               event_id, status = row[0], row[1]
+
+               if status != 'confirmed':
+                    #Other half of T13
+                    print(f"Cancellation ignored: Reservation {reservation_id} is in state {status}")
+                    cur.execute("COMMIT;")
+                    continue
+
+               #used for T10 and T11 == just cancelling existing reservations.
+               cur.execute("""
+                    UPDATE reservations
+                    SET reservation_status = 'cancelled'
+                    WHERE reservation_id = %s;
+               """, (reservation_id,))
+
+               conn.commit()
+               print(f"Successfully Canceled Reservation {reservation_id} for event {event_id}")
+          except Exception as e:
+               conn.rollback()
+               print(f"Error processing cancellation for {reservation_id} {str(e)}")
+          finally:
+               cur.close()
+               conn.close()
+
+
+
 if __name__ == "__main__":
-    time.sleep(3)
-    process_queue()
+    time.sleep(3) #should apparently help when creating the containers in the compose file, creates a brief pause
+    #Needed to import threading as process_queue infinitely blocks process_cancellations otherwise
+    t1 = threading.Thread(target=process_queue, daemon=True)
+    t2 = threading.Thread(target=process_cancellations, daemon=True)
+    
+    t1.start()
+    t2.start()
+    
+    t1.join()
+    t2.join()
